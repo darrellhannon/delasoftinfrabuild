@@ -26,6 +26,7 @@ locals {
     "cmp-dmzpublic"  = "Public DMZ compartment"
     "cmp-dmzprivate" = "Private DMZ compartment"
     "cmp-internal"   = "Internal workloads compartment"
+    "cmp-network"    = "Infrastructure network component compartment"
   }
 }
 
