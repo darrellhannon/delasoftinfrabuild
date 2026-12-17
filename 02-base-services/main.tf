@@ -132,7 +132,7 @@ resource "oci_core_route_table" "dmzprivate" {
     description       = "Outbound-only internet via NAT Gateway (SMS OTP & AV updates)"
     destination       = "0.0.0.0/0"
     destination_type  = "CIDR_BLOCK"
-    network_entity_id = oci_core_nat_gateway.nat_gw.id
+    network_entity_id = oci_core_nat_gateway.delasoft.id
   }
   route_rules {
     description       = "Private route to OCI Services (Vault, Object Storage)"
