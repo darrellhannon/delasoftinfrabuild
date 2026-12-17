@@ -156,7 +156,7 @@ resource "oci_core_subnet" "dmzpublic-edgeweb" {
   vcn_id                     = oci_core_vcn.delasoft.id
   cidr_block                 = var.subnet_cidrs["sn-dmzpublic-edgeweb"]
   display_name               =                  "sn-dmzpublic-edgeweb"
-  dns_label                  = "dmzpublicedgeweb"
+  dns_label                  = "dmzpublicedge"
   prohibit_public_ip_on_vnic = false
   route_table_id             = oci_core_route_table.dmzpublic.id
 }
@@ -165,7 +165,7 @@ resource "oci_core_subnet" "dmzprivate-webservice" {
   vcn_id                     = oci_core_vcn.delasoft.id
   cidr_block                 = var.subnet_cidrs["sn-dmzprivate-webservice"]
   display_name               =                  "sn-dmzprivate-webservice"
-  dns_label                  = "dmzprivatewebservice"
+  dns_label                  = "dmzprivateweb"
   prohibit_public_ip_on_vnic = true
   route_table_id             = oci_core_route_table.dmzprivate.id
 }
@@ -174,7 +174,7 @@ resource "oci_core_subnet" "internal-apigateway" {
   vcn_id                     = oci_core_vcn.delasoft.id
   cidr_block                 = var.subnet_cidrs["sn-internal-apigateway"]
   display_name               =                  "sn-internal-apigateway"
-  dns_label                  = "internalapigateway"
+  dns_label                  = "internalapigw"
   prohibit_public_ip_on_vnic = true
   route_table_id             = oci_core_route_table.internal.id
 }
@@ -183,7 +183,7 @@ resource "oci_core_subnet" "internal-apifunction" {
   vcn_id                     = oci_core_vcn.delasoft.id
   cidr_block                 = var.subnet_cidrs["sn-internal-apifunction"]
   display_name               =                  "sn-internal-apifunction"
-  dns_label                  = "internalapifunction"
+  dns_label                  = "internalapifn"
   prohibit_public_ip_on_vnic = true
   route_table_id             = oci_core_route_table.internal.id
 }
@@ -192,7 +192,7 @@ resource "oci_core_subnet" "internal-database" {
   vcn_id                     = oci_core_vcn.delasoft.id
   cidr_block                 = var.subnet_cidrs["sn-internal-database"]
   display_name               =                  "sn-internal-database"
-  dns_label                  = "internaldatabase"
+  dns_label                  = "internaldb"
   prohibit_public_ip_on_vnic = true
   route_table_id             = oci_core_route_table.internal.id
 }
