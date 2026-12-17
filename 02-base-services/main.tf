@@ -117,12 +117,6 @@ resource "oci_core_route_table" "dmzpublic" {
     destination_type  = "CIDR_BLOCK"
     network_entity_id = oci_core_internet_gateway.delasoft.id
   }
-  route_rules {
-    description       = "Private route to OCI Services (Vault, Object Storage)"
-    destination       = data.oci_core_services.all_oci_services.services[0].cidr_block
-    destination_type  = "SERVICE_CIDR_BLOCK"
-    network_entity_id = oci_core_service_gateway.delasoft.id
-  }
 }
 resource "oci_core_route_table" "dmzprivate" {
   compartment_id = local.compartments_by_name["cmp-network"].id
