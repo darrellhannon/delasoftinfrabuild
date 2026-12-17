@@ -40,6 +40,6 @@ resource "oci_identity_compartment" "all" {
 # Export the new OCIDs so downstream stacks can reference them
 output "compartment_ocids" {
   description = "Map of compartment names to their OCIDs"
-  value       = { for k, v in oci_identity_compartment.network_tiers : k => v.id }
+  value       = { for k, v in oci_identity_compartment.all : k => v.id }
 }
 
