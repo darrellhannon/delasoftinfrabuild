@@ -1,0 +1,520 @@
+
+variable "backend_port_web" {
+  description = "Backend application port"
+  type        = number
+  default     = 8443
+}
+
+
+# ########################################################################################################################
+# NSG and rules for the edge load balancer
+# ########################################################################################################################
+# Create stateful NSG so Load Balancer accepts only 80/443 from the internet and forwards
+#  only to the private web service subnet on var.backend_web_port.
+
+# Edge Load Balancer NSG in cmp-dmzpublic
+resource "oci_core_network_security_group" "nsg_lb_edge" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "nsg-lb-edge-dmzpublic"
+}
+# Allow HTTPS (443) from Internet
+resource "oci_core_network_security_group_security_rule" "lb_ingress_https" {
+  network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = "0.0.0.0/0"
+  source_type               = "CIDR_BLOCK"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
+    }
+  }
+}
+# Allow HTTP (80) from Internet solely for 301 redirect to HTTPS
+resource "oci_core_network_security_group_security_rule" "lb_ingress_http" {
+  network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = "0.0.0.0/0"
+  source_type               = "CIDR_BLOCK"
+  tcp_options {
+    destination_port_range {
+      min = 80
+      max = 80
+    }
+  }
+}
+
+# Private DMZ Web Service NSG in cmp-dmzprivate (attach used by backend compute/instances)
+resource "oci_core_network_security_group" "nsg_webservice" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "nsg-webservice-dmzprivate"
+}
+# Allow LB NSG -> Backend NSG on backend_port_web
+resource "oci_core_network_security_group_security_rule" "lb_egress_to_webservice" {
+  network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
+  direction                 = "EGRESS"
+  protocol                  = "6"
+  destination               = oci_core_network_security_group.nsg_webservice.id
+  destination_type          = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = var.backend_port_web
+      max = var.backend_port_web
+    }
+  }
+}
+resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_from_lb" {
+  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = oci_core_network_security_group.nsg_lb_edge.id
+  source_type               = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = var.backend_port_web
+      max = var.backend_port_web
+    }
+  }
+}
+
+
+#TH# ########################################################################################################################
+#TH# The Edge Load Balancer
+#TH# ########################################################################################################################
+#TH4. load_balancer.tf (TLS 1.2/1.3, HTTP→HTTPS Redirect, Security Headers)
+#THDeploys a multi-AD high-availability Flexible Load Balancer into sn-dmzpublic-edgeweb (10.100.0.0/24) with:
+#TH• TLS 1.2 & TLS 1.3 enforcement using OCI Certificates (? termination using oci-default-http2-ssl-cipher-suite-v1 ?).
+#TH• Automatic HTTP (80) to HTTPS (443) 301 redirect using an oci_load_balancer_rule_set backed by an empty dummy backend set (per Oracle's security best practice so HTTP never falls through to your app).
+#TH• Strict response security headers (Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options).
+#TH
+#THresource "oci_load_balancer_load_balancer" "edge_lb" {
+#TH  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id                                                                                                                                    display_name               = "lb-prod-edgeweb"
+#TH  shape                      = "flexible"                                                                                                                                                                        subnet_ids                 = [local.sn_edgeweb_id]
+#TH  is_private                 = false
+#TH  network_security_group_ids = [oci_core_network_security_group.nsg_lb_edge.id]                                                                                                                                  shape_details {
+#TH    minimum_bandwidth_in_mbps = 100
+#TH    maximum_bandwidth_in_mbps = 1000
+#TH  }
+#TH}
+#TH# Production Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
+#THresource "oci_load_balancer_backend_set" "webservice_bs" {
+#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name             = "bs-dmzprivate-webservice"
+#TH  policy           = "LEAST_CONNECTIONS"
+#TH
+#TH  health_checker {
+#TH    protocol          = var.backend_use_ssl ? "HTTPS" : "HTTP"
+#TH    port              = var.backend_port_web
+#TH    url_path          = "/health"
+#TH    return_code       = 200
+#TH    interval_ms       = 5000
+#TH    timeout_in_millis = 2000
+#TH    retries           = 3
+#TH  }
+#TH
+#TH  dynamic "ssl_configuration" {
+#TH    for_each = var.backend_use_ssl ? [1] : []
+#TH    content {
+#TH      trusted_certificate_authority_ids = var.oci_ca_bundle_id != null ? [var.oci_ca_bundle_id] : []
+#TH      verify_peer_certificate           = var.oci_ca_bundle_id != null ? true : false
+#TH      verify_depth                      = 3
+#TH      protocols                         = ["TLSv1.2", "TLSv1.3"]
+#TH    }
+#TH  }
+#TH}
+#TH
+#THresource "oci_load_balancer_backend" "webservice_nodes" {
+#TH  for_each         = toset(var.backend_ips)
+#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  backendset_name  = oci_load_balancer_backend_set.webservice_bs.name
+#TH  ip_address       = each.value
+#TH  port             = var.backend_port_web
+#TH  weight           = 1
+#TH}
+#TH
+#TH# Empty dummy backend set for HTTP port 80 (prevents accidental cleartext backend routing)
+#THresource "oci_load_balancer_backend_set" "empty_redirect_bs" {
+#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name             = "bs-empty-http-redirect"
+#TH  policy           = "ROUND_ROBIN"
+#TH
+#TH  health_checker {
+#TH    protocol = "HTTP"
+#TH    port     = 80
+#TH    url_path = "/"
+#TH  }
+#TH}
+#TH
+#TH# Rule Set 1: Force 301 Redirect HTTP -> HTTPS
+#THresource "oci_load_balancer_rule_set" "http_to_https_redirect" {
+#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name             = "rs_http_to_https_redirect"
+#TH
+#TH  items {
+#TH    action        = "REDIRECT"
+#TH    response_code = 301
+#TH
+#TH    conditions {
+#TH      attribute_name  = "PATH"
+#TH      attribute_value = "/"
+#TH      operator        = "FORCE_LONGEST_PREFIX_MATCH"
+#TH    }
+#TH
+#TH    redirect_uri {
+#TH      protocol = "HTTPS"
+#TH      host     = "{host}"
+#TH      port     = 443
+#TH      path     = "{path}"
+#TH      query    = "{query}"
+#TH    }
+#TH  }
+#TH}
+#TH
+#TH# Rule Set 2: Hardened Security Headers on HTTPS responses
+#THresource "oci_load_balancer_rule_set" "security_headers" {
+#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name             = "rs_security_headers"
+#TH
+#TH  items {
+#TH    action = "ADD_HTTP_RESPONSE_HEADER"
+#TH    header = "Strict-Transport-Security"
+#TH    value  = "max-age=31536000; includeSubDomains; preload"
+#TH  }
+#TH
+#TH  items {
+#TH    action = "ADD_HTTP_RESPONSE_HEADER"
+#TH    header = "X-Content-Type-Options"
+#TH    value  = "nosniff"
+#TH  }
+#TH
+#TH  items {
+#TH    action = "ADD_HTTP_RESPONSE_HEADER"
+#TH    header = "X-Frame-Options"
+#TH    value  = "DENY"
+#TH  }
+#TH}
+#TH
+#TH# HTTPS Listener (Port 443)
+#THresource "oci_load_balancer_listener" "https_listener" {
+#TH  load_balancer_id         = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name                     = "listener-https-443"
+#TH  default_backend_set_name = oci_load_balancer_backend_set.webservice_bs.name
+#TH  port                     = 443
+#TH  protocol                 = "HTTP"
+#TH  rule_set_names           = [oci_load_balancer_rule_set.security_headers.name]
+#TH
+#TH  connection_configuration {
+#TH    idle_timeout_in_seconds = 60
+#TH  }
+#TH
+#TH  ssl_configuration {
+#TH    certificate_ids         = [var.oci_certificate_id]
+#TH    protocols               = ["TLSv1.2", "TLSv1.3"]
+#TH    cipher_suite_name       = "oci-modern-ssl-cipher-suite-v1"
+#TH    server_order_preference = "ENABLED"
+#TH    verify_peer_certificate = false
+#TH  }
+#TH}
+#TH
+#TH# HTTP Listener (Port 80 -> 301 Redirect only)
+#THresource "oci_load_balancer_listener" "http_listener" {
+#TH  load_balancer_id         = oci_load_balancer_load_balancer.edge_lb.id
+#TH  name                     = "listener-http-80-redirect"
+#TH  default_backend_set_name = oci_load_balancer_backend_set.empty_redirect_bs.name
+#TH  port                     = 80
+#TH  protocol                 = "HTTP"
+#TH  rule_set_names           = [oci_load_balancer_rule_set.http_to_https_redirect.name]
+#TH}
+#TH
+#TH
+#TH
+#TH
+#TH
+#TH
+#TH# ########################################################################################################################
+#TH# The WAF
+#TH# ########################################################################################################################
+#TH5. waf.tf (Production WAF Policy & Firewall Attachment)
+#TH
+#THConfigures layered defense in cmp-dmzpublic:
+#TH1. Network Address Lists: Separate lists for known bad IPs (blocked_cidrs) and trusted admin/corporate IPs (trusted_admin_cidrs).
+#TH2. Access Control: Blocks untrusted IPs, restricts /admin and /metrics paths to trusted_admin_cidrs, and enforces geo-fencing (allowed_countries).
+#TH3. Tiered Rate Limiting: Strict brute-force rate limit on authentication paths (/login, /auth, /api/token — 10 req/60s) plus a general flood limit across the site (300 req/60s).
+#TH4. Request & Response Protection: Enables all latest OWASP request protection rules (data.oci_waf_protection_capabilities) plus response protection rules (to prevent stack traces/data leaks), starting in CHECK mode for safe production baselining before flipping protection_rule_action to "block403Action".
+#THhcl
+#THresource "oci_waf_network_address_list" "blocked_ips" {
+#TH  compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  display_name   = "nal-prod-blocked-ips"
+#TH  type           = "ADDRESSES"
+#TH  addresses      = var.blocked_cidrs
+#TH}
+#TH
+#THresource "oci_waf_network_address_list" "trusted_admin_ips" {
+#TH  compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  display_name   = "nal-prod-trusted-admin-ips"
+#TH  type           = "ADDRESSES"
+#TH  addresses      = var.trusted_admin_cidrs
+#TH}
+#TH
+#THdata "oci_waf_protection_capabilities" "owasp_request" {
+#TH  compartment_id    = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  group_tag         = "OWASP"
+#TH  is_latest_version = true
+#TH  type              = "REQUEST_PROTECTION_CAPABILITY"
+#TH}
+#TH
+#THdata "oci_waf_protection_capabilities" "owasp_response" {
+#TH  compartment_id    = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  group_tag         = "OWASP"
+#TH  is_latest_version = true
+#TH  type              = "RESPONSE_PROTECTION_CAPABILITY"
+#TH}
+#TH
+#THresource "oci_waf_web_app_firewall_policy" "prod_waf_policy" {
+#TH  compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  display_name   = "waf-policy-prod-edgeweb"
+#TH
+#TH  actions {
+#TH    name = "allowAction"
+#TH    type = "ALLOW"
+#TH  }
+#TH
+#TH  actions {
+#TH    name = "checkAction"
+#TH    type = "CHECK"
+#TH  }
+#TH
+#TH  actions {
+#TH    name = "block403Action"
+#TH    type = "RETURN_HTTP_RESPONSE"
+#TH    code = 403
+#TH    body {
+#TH      type = "STATIC_TEXT"
+#TH      text = "{\"error\":\"Access denied by security policy\"}"
+#TH    }
+#TH    headers {
+#TH      name  = "Content-Type"
+#TH      value = "application/json"
+#TH    }
+#TH  }
+#TH
+#TH  actions {
+#TH    name = "rateLimit429Action"
+#TH    type = "RETURN_HTTP_RESPONSE"
+#TH    code = 429
+#TH    body {
+#TH      type = "STATIC_TEXT"
+#TH      text = "{\"error\":\"Too many requests. Please retry later.\"}"
+#TH    }
+#TH    headers {
+#TH      name  = "Content-Type"
+#TH      value = "application/json"
+#TH    }
+#TH    headers {
+#TH      name  = "Retry-After"
+#TH      value = "60"
+#TH    }
+#TH  }
+#TH
+#TH  # 1. Request Access Control
+#TH  request_access_control {
+#TH    default_action_name = "allowAction"
+#TH
+#TH    rules {
+#TH      name               = "deny-blocklisted-ips"
+#TH      type               = "ACCESS_CONTROL"
+#TH      action_name        = "block403Action"
+#TH      condition_language = "JMESPATH"
+#TH      condition          = "i_contains(connection.source.address, '${oci_waf_network_address_list.blocked_ips.id}')"
+#TH    }
+#TH
+#TH    rules {
+#TH      name               = "restrict-admin-paths-to-trusted-ips"
+#TH      type               = "ACCESS_CONTROL"
+#TH      action_name        = "block403Action"
+#TH      condition_language = "JMESPATH"
+#TH      condition          = "(i_starts_with(http.request.url.path, '/admin') || i_starts_with(http.request.url.path, '/metrics')) && !i_contains(connection.source.address, '${oci_waf_network_address_list.trusted_admin_ips.id}')"
+#TH    }
+#TH
+#TH    rules {
+#TH      name               = "enforce-geo-allowlist"
+#TH      type               = "ACCESS_CONTROL"
+#TH      action_name        = "block403Action"
+#TH      condition_language = "JMESPATH"
+#TH      condition          = "!i_contains(${jsonencode(var.allowed_countries)}, connection.source.geo.countryCode)"
+#TH    }
+#TH  }
+#TH
+#TH  # 2. Request Rate Limiting (Auth endpoints + Global flood protection)
+#TH  request_rate_limiting {
+#TH    rules {
+#TH      name               = "auth-endpoint-brute-force-limit"
+#TH      type               = "REQUEST_RATE_LIMITING"
+#TH      action_name        = "rateLimit429Action"
+#TH      condition_language = "JMESPATH"
+#TH      condition          = "i_starts_with(http.request.url.path, '/login') || i_starts_with(http.request.url.path, '/auth') || i_starts_with(http.request.url.path, '/api/token')"
+#TH
+#TH      configurations {
+#TH        period_in_seconds          = 60
+#TH        requests_limit             = 10
+#TH        action_duration_in_seconds = 600
+#TH      }
+#TH    }
+#TH
+#TH    rules {
+#TH      name               = "global-flood-rate-limit"
+#TH      type               = "REQUEST_RATE_LIMITING"
+#TH      action_name        = "rateLimit429Action"
+#TH      condition_language = "JMESPATH"
+#TH      condition          = "i_starts_with(http.request.url.path, '/')"
+#TH
+#TH      configurations {
+#TH        period_in_seconds          = 60
+#TH        requests_limit             = 300
+#TH        action_duration_in_seconds = 300
+#TH      }
+#TH    }
+#TH  }
+#TH
+#TH  # 3. Request Protection (OWASP CRS)
+#TH  request_protection {
+#TH    body_inspection_size_limit_in_bytes             = 16384
+#TH    body_inspection_size_limit_exceeded_action_name = "block403Action"
+#TH
+#TH    rules {
+#TH      name                       = "owasp-request-protections"
+#TH      type                       = "PROTECTION"
+#TH      action_name                = "checkAction" # Change to "block403Action" after 48-72h of log tuning
+#TH      is_body_inspection_enabled = true
+#TH                                                                                                                                                                                                                     dynamic "protection_capabilities" {
+#TH        for_each = data.oci_waf_protection_capabilities.owasp_request.protection_capability_collection[0].items
+#TH        content {
+#TH          key     = protection_capabilities.value.key
+#TH          version = protection_capabilities.value.version
+#TH        }
+#TH      }
+#TH    }
+#TH  }
+#TH
+#TH  # 4. Response Protection (Prevent error/stack-trace leakage)
+#TH  response_protection {
+#TH    rules {
+#TH      name        = "owasp-response-protections"
+#TH      type        = "PROTECTION"
+#TH      action_name = "checkAction" # Change to "block403Action" after tuning
+#TH
+#TH      dynamic "protection_capabilities" {
+#TH        for_each = data.oci_waf_protection_capabilities.owasp_response.protection_capability_collection[0].items
+#TH        content {
+#TH          key     = protection_capabilities.value.key
+#TH          version = protection_capabilities.value.version
+#TH        }
+#TH      }
+#TH    }
+#TH  }
+#TH}
+#TH
+#TH# Attach WAF Policy to Edge Load Balancer
+#THresource "oci_waf_web_app_firewall" "prod_edge_waf" {
+#TH  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  display_name               = "waf-prod-edgeweb"
+#TH  backend_type               = "LOAD_BALANCER"
+#TH  load_balancer_id           = oci_load_balancer_load_balancer.edge_lb.id
+#TH  web_app_firewall_policy_id = oci_waf_web_app_firewall_policy.prod_waf_policy.id
+#TH}
+#TH
+#TH
+#TH# ########################################################################################################################
+#TH# LOGGING
+#TH# ########################################################################################################################
+#TH6. logging_monitoring.tf (Centralized Logs in cmp-infra & Alarms)
+#TH
+#THPlaces all WAF and Load Balancer logs into cmp-infra with 90-day retention and creates an OCI Monitoring alarm if backend health drops or WAF blocks spike.
+#THhcl
+#THresource "oci_logging_log_group" "edge_security_logs" {
+#TH  compartment_id = local.compartments_by_name["cmp-infra"].id
+#TH  display_name   = "lg-prod-edge-security"
+#TH  description    = "Centralized WAF and Edge Load Balancer logs"
+#TH}
+#TH
+#THresource "oci_logging_log" "waf_events" {
+#TH  display_name       = "log-prod-waf-events"
+#TH  log_group_id       = oci_logging_log_group.edge_security_logs.id
+#TH  log_type           = "SERVICE"
+#TH  is_enabled         = true
+#TH  retention_duration = 90
+#TH
+#TH  configuration {
+#TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH    source {
+#TH      category    = "all"
+#TH      resource    = oci_waf_web_app_firewall.prod_edge_waf.id
+#TH      service     = "waf"
+#TH      source_type = "OCISERVICE"
+#TH    }
+#TH  }
+#TH}
+#TH
+#THresource "oci_logging_log" "lb_access_logs" {
+#TH  display_name       = "log-prod-lb-access"
+#TH  log_group_id       = oci_logging_log_group.edge_security_logs.id
+#TH  log_type           = "SERVICE"
+#TH  is_enabled         = true
+#TH  retention_duration = 90
+#TH
+#TH  configuration {
+#TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH    source {
+#TH      category    = "access"
+#TH      resource    = oci_load_balancer_load_balancer.edge_lb.id
+#TH      service     = "loadbalancer"
+#TH      source_type = "OCISERVICE"
+#TH    }
+#TH  }
+#TH}
+#TH
+#THresource "oci_logging_log" "lb_error_logs" {
+#TH  display_name       = "log-prod-lb-error"
+#TH  log_group_id       = oci_logging_log_group.edge_security_logs.id
+#TH  log_type           = "SERVICE"
+#TH  is_enabled         = true
+#TH  retention_duration = 90
+#TH
+#TH  configuration {
+#TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH    source {
+#TH      category    = "error"
+#TH      resource    = oci_load_balancer_load_balancer.edge_lb.id
+#TH      service     = "loadbalancer"
+#TH      source_type = "OCISERVICE"
+#TH    }
+#TH  }
+#TH}
+#TH
+#TH# Notification Topic & Alarm for Unhealthy Backends in cmp-infra
+#THresource "oci_ons_notification_topic" "secops_alerts" {
+#TH  compartment_id = local.compartments_by_name["cmp-infra"].id
+#TH  name           = "topic-prod-edge-alerts"
+#TH  description    = "Production alerts for Edge Load Balancer and WAF"
+#TH}
+#TH
+#THresource "oci_monitoring_alarm" "unhealthy_backend_alarm" {
+#TH  compartment_id        = local.compartments_by_name["cmp-infra"].id
+#TH  display_name          = "alarm-prod-webservice-unhealthy-backends"
+#TH  is_enabled            = true
+#TH  metric_compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
+#TH  namespace             = "oci_lbaas"
+#TH  query                 = "UnHealthyBackendServers[1m]{resourceId = \"${oci_load_balancer_load_balancer.edge_lb.id}\"}.max() > 0"
+#TH  severity              = "CRITICAL"
+#TH  destinations          = [oci_ons_notification_topic.secops_alerts.id]
+#TH  pending_duration      = "PT2M"
+#TH  body                  = "One or more backend servers in sn-dmzprivate-webservice failed health checks."
+#TH}
+#TH
+#TH
+#TH
+#TH
