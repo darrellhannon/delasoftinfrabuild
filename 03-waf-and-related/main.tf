@@ -131,6 +131,20 @@ resource "oci_core_network_security_group" "nsg_webservice" {
   vcn_id         = local.vcn_id
   display_name   = "nsg-webservice-dmzprivate"
 }
+# Allow SSH from admin infra
+resource "oci_core_network_security_group_security_rule" "ingress_ssh" {
+  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = "103.90.50.2/32"
+  source_type               = "CIDR_BLOCK"
+  tcp_options {
+    destination_port_range {
+      min = 22
+      max = 22
+    }
+  }
+}
 # Allow LB NSG -> Backend NSG on backend_port_web
 resource "oci_core_network_security_group_security_rule" "lb_egress_to_webservice" {
   network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
@@ -158,6 +172,64 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
     }
   }
 }
+
+
+#----
+###################################################################
+# NEED ANY/ALL of these??? or taken care of above??????
+###################################################################
+#TH# Allow all outbound traffic (required for apt updates, Let's Encrypt ACME, etc.)
+#THresource "oci_core_network_security_group_security_rule" "egress_all" {
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  direction                 = "EGRESS"
+#TH  protocol                  = "all"
+#TH  destination               = "0.0.0.0/0"
+#TH  destination_type          = "CIDR_BLOCK"
+#TH}
+#TH# Allow HTTP (TCP 80) from dummy CIDR
+#THresource "oci_core_network_security_group_security_rule" "ingress_http" {
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  direction                 = "INGRESS"
+#TH  protocol                  = "6"
+#TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
+#TH  source_type               = "CIDR_BLOCK"
+#TH  tcp_options {
+#TH    destination_port_range {
+#TH      min = 80
+#TH      max = 80
+#TH    }
+#TH  }
+#TH}
+#TH# Allow HTTPS (TCP 443) from dummy CIDR
+#THresource "oci_core_network_security_group_security_rule" "ingress_https_tcp" {
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  direction                 = "INGRESS"
+#TH  protocol                  = "6"
+#TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
+#TH  source_type               = "CIDR_BLOCK"
+#TH  tcp_options {
+#TH    destination_port_range {
+#TH      min = 443
+#TH      max = 443
+#TH    }
+#TH  }
+#TH}
+#TH# Allow HTTP/3 / QUIC (UDP 443) for Caddy from dummy CIDR
+#THresource "oci_core_network_security_group_security_rule" "ingress_https_udp" {
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  direction                 = "INGRESS"
+#TH  protocol                  = "17" # UDP
+#TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
+#TH  source_type               = "CIDR_BLOCK"
+#TH  udp_options {
+#TH    destination_port_range {
+#TH      min = 443
+#TH      max = 443
+#TH    }
+#TH  }
+#TH}
+###################################################################
+###################################################################
 
 
 # ########################################################################################################################
