@@ -64,6 +64,9 @@ variable "subnet_cidrs" {
   }
 }
 
+data "oci_identity_availability_domains" "this" {
+  compartment_id = var.tenancy_ocid
+}
 
 # Fetch all OCI regional services (Object Storage, Vault, etc.) for the Service Gateway
 data "oci_core_services" "all_oci_services" {
