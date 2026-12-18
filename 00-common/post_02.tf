@@ -30,12 +30,6 @@ locals {
 ##   }
 ## }
 ## 
-## variable "vcn_name" {
-##   description = "VCN display name"
-##   type        = string
-##   default     = "vcn-delasoft"
-## }
-## 
 ## variable "igw_name" {
 ##   description = "Internet gateway display name"
 ##   type        = string

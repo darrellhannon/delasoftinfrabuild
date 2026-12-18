@@ -30,6 +30,12 @@ locals {
   }
 }
 
+variable "vcn_name" {
+  description = "VCN display name"
+  type        = string
+  default     = "vcn-delasoft"
+}
+
 variable "vcn_cidrs" {
   description = "CIDR blocks for the VCN"
   type        = list(string)
