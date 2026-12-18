@@ -1,24 +1,3 @@
-terraform {
-  required_providers {
-    oci = {
-      source = "oracle/oci"
-    }
-  }
-}
-
-# Resource Manager automatically authenticates via Resource Principal
-provider "oci" {
-  region = var.region
-}
-
-# Automatically populated by OCI Resource Manager at runtime
-variable "tenancy_ocid" {
-  type = string
-}
-
-variable "region" {
-  type = string
-}
 
 variable "vcn_cidrs" {
   description = "CIDR blocks for the VCN"
@@ -62,6 +41,7 @@ data "oci_core_services" "all_oci_services" {
 
 locals {
   # Create a map of compartment objects keyed by their name
+  #   cmp-infra
   #   cmp-dmzpublic
   #   cmp-dmzprivate
   #   cmp-internal
