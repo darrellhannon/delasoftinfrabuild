@@ -4,7 +4,11 @@ variable "backend_port_web" {
   type        = number
   default     = 8443
 }
-
+variable "backend_use_ssl" {
+  description = "Enable end-to-end TLS between Load Balancer and backends"
+  type        = bool
+  default     = true
+}
 
 # ########################################################################################################################
 # NSG and rules for the edge load balancer
@@ -82,55 +86,57 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 }
 
 
-#TH# ########################################################################################################################
-#TH# The Edge Load Balancer
-#TH# ########################################################################################################################
-#TH4. load_balancer.tf (TLS 1.2/1.3, HTTP→HTTPS Redirect, Security Headers)
-#THDeploys a multi-AD high-availability Flexible Load Balancer into sn-dmzpublic-edgeweb (10.100.0.0/24) with:
-#TH• TLS 1.2 & TLS 1.3 enforcement using OCI Certificates (? termination using oci-default-http2-ssl-cipher-suite-v1 ?).
-#TH• Automatic HTTP (80) to HTTPS (443) 301 redirect using an oci_load_balancer_rule_set backed by an empty dummy backend set (per Oracle's security best practice so HTTP never falls through to your app).
-#TH• Strict response security headers (Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options).
-#TH
-#THresource "oci_load_balancer_load_balancer" "edge_lb" {
-#TH  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id                                                                                                                                    display_name               = "lb-prod-edgeweb"
-#TH  shape                      = "flexible"                                                                                                                                                                        subnet_ids                 = [local.sn_edgeweb_id]
-#TH  is_private                 = false
-#TH  network_security_group_ids = [oci_core_network_security_group.nsg_lb_edge.id]                                                                                                                                  shape_details {
-#TH    minimum_bandwidth_in_mbps = 100
-#TH    maximum_bandwidth_in_mbps = 1000
-#TH  }
-#TH}
-#TH# Production Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
-#THresource "oci_load_balancer_backend_set" "webservice_bs" {
-#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
-#TH  name             = "bs-dmzprivate-webservice"
-#TH  policy           = "LEAST_CONNECTIONS"
-#TH
-#TH  health_checker {
-#TH    protocol          = var.backend_use_ssl ? "HTTPS" : "HTTP"
-#TH    port              = var.backend_port_web
-#TH    url_path          = "/health"
-#TH    return_code       = 200
-#TH    interval_ms       = 5000
-#TH    timeout_in_millis = 2000
-#TH    retries           = 3
-#TH  }
-#TH
-#TH  dynamic "ssl_configuration" {
-#TH    for_each = var.backend_use_ssl ? [1] : []
-#TH    content {
-#TH      trusted_certificate_authority_ids = var.oci_ca_bundle_id != null ? [var.oci_ca_bundle_id] : []
-#TH      verify_peer_certificate           = var.oci_ca_bundle_id != null ? true : false
-#TH      verify_depth                      = 3
-#TH      protocols                         = ["TLSv1.2", "TLSv1.3"]
-#TH    }
-#TH  }
-#TH}
-#TH
+# ########################################################################################################################
+# The Edge Load Balancer
+# ########################################################################################################################
+# 4. load_balancer.tf (TLS 1.2/1.3, HTTP→HTTPS Redirect, Security Headers)
+# Deploys a multi-AD high-availability Flexible Load Balancer into sn-dmzpublic-edgeweb (10.100.0.0/24) with:
+# - TLS 1.2 & TLS 1.3 enforcement using OCI Certificates (? termination using oci-default-http2-ssl-cipher-suite-v1 ?).
+# - Automatic HTTP (80) to HTTPS (443) 301 redirect using an oci_load_balancer_rule_set backed by an empty dummy
+#   backend set (per Oracle's security best practice so HTTP never falls through to your app).
+# - Strict response security headers (Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options).
+resource "oci_load_balancer_load_balancer" "lb_edge" {
+  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id
+  display_name               = "lb-edgeweb"
+  shape                      = "flexible"
+  subnet_ids                 = [local.sn-dmzpublic-edgeweb]
+  is_private                 = false
+  network_security_group_ids = [oci_core_network_security_group.nsg_lb_edge.id]
+  shape_details {
+    minimum_bandwidth_in_mbps = 100
+    maximum_bandwidth_in_mbps = 1000
+  }
+}
+
+# Production Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
+#resource "oci_load_balancer_backend_set" "webservice" {
+#  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+#  name             = "bes-dmzprivate-webservice"
+#  policy           = "LEAST_CONNECTIONS"
+#  health_checker {
+#    protocol          = var.backend_use_ssl ? "HTTPS" : "HTTP"
+#    port              = var.backend_port_web
+#    url_path          = "/health"
+#    return_code       = 200
+#    interval_ms       = 5000
+#    timeout_in_millis = 2000
+#    retries           = 3
+#  }
+#  dynamic "ssl_configuration" {
+#    for_each = var.backend_use_ssl ? [1] : []
+#    content {
+#      trusted_certificate_authority_ids = var.oci_ca_bundle_id != null ? [var.oci_ca_bundle_id] : []
+#      verify_peer_certificate           = var.oci_ca_bundle_id != null ? true : false
+#      verify_depth                      = 3
+#      protocols                         = ["TLSv1.2", "TLSv1.3"]
+#    }
+#  }
+#}
+
 #THresource "oci_load_balancer_backend" "webservice_nodes" {
 #TH  for_each         = toset(var.backend_ips)
-#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
-#TH  backendset_name  = oci_load_balancer_backend_set.webservice_bs.name
+#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+#TH  backendset_name  = oci_load_balancer_backend_set.webservice.name
 #TH  ip_address       = each.value
 #TH  port             = var.backend_port_web
 #TH  weight           = 1
@@ -138,7 +144,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH
 #TH# Empty dummy backend set for HTTP port 80 (prevents accidental cleartext backend routing)
 #THresource "oci_load_balancer_backend_set" "empty_redirect_bs" {
-#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "bs-empty-http-redirect"
 #TH  policy           = "ROUND_ROBIN"
 #TH
@@ -151,7 +157,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH
 #TH# Rule Set 1: Force 301 Redirect HTTP -> HTTPS
 #THresource "oci_load_balancer_rule_set" "http_to_https_redirect" {
-#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "rs_http_to_https_redirect"
 #TH
 #TH  items {
@@ -176,7 +182,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH
 #TH# Rule Set 2: Hardened Security Headers on HTTPS responses
 #THresource "oci_load_balancer_rule_set" "security_headers" {
-#TH  load_balancer_id = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "rs_security_headers"
 #TH
 #TH  items {
@@ -200,9 +206,9 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH
 #TH# HTTPS Listener (Port 443)
 #THresource "oci_load_balancer_listener" "https_listener" {
-#TH  load_balancer_id         = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id         = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name                     = "listener-https-443"
-#TH  default_backend_set_name = oci_load_balancer_backend_set.webservice_bs.name
+#TH  default_backend_set_name = oci_load_balancer_backend_set.webservice.name
 #TH  port                     = 443
 #TH  protocol                 = "HTTP"
 #TH  rule_set_names           = [oci_load_balancer_rule_set.security_headers.name]
@@ -222,7 +228,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH
 #TH# HTTP Listener (Port 80 -> 301 Redirect only)
 #THresource "oci_load_balancer_listener" "http_listener" {
-#TH  load_balancer_id         = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id         = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name                     = "listener-http-80-redirect"
 #TH  default_backend_set_name = oci_load_balancer_backend_set.empty_redirect_bs.name
 #TH  port                     = 80
@@ -423,7 +429,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id
 #TH  display_name               = "waf-prod-edgeweb"
 #TH  backend_type               = "LOAD_BALANCER"
-#TH  load_balancer_id           = oci_load_balancer_load_balancer.edge_lb.id
+#TH  load_balancer_id           = oci_load_balancer_load_balancer.lb_edge.id
 #TH  web_app_firewall_policy_id = oci_waf_web_app_firewall_policy.prod_waf_policy.id
 #TH}
 #TH
@@ -470,7 +476,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
 #TH    source {
 #TH      category    = "access"
-#TH      resource    = oci_load_balancer_load_balancer.edge_lb.id
+#TH      resource    = oci_load_balancer_load_balancer.lb_edge.id
 #TH      service     = "loadbalancer"
 #TH      source_type = "OCISERVICE"
 #TH    }
@@ -488,7 +494,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
 #TH    source {
 #TH      category    = "error"
-#TH      resource    = oci_load_balancer_load_balancer.edge_lb.id
+#TH      resource    = oci_load_balancer_load_balancer.lb_edge.id
 #TH      service     = "loadbalancer"
 #TH      source_type = "OCISERVICE"
 #TH    }
@@ -508,7 +514,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH  is_enabled            = true
 #TH  metric_compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
 #TH  namespace             = "oci_lbaas"
-#TH  query                 = "UnHealthyBackendServers[1m]{resourceId = \"${oci_load_balancer_load_balancer.edge_lb.id}\"}.max() > 0"
+#TH  query                 = "UnHealthyBackendServers[1m]{resourceId = \"${oci_load_balancer_load_balancer.lb_edge.id}\"}.max() > 0"
 #TH  severity              = "CRITICAL"
 #TH  destinations          = [oci_ons_notification_topic.secops_alerts.id]
 #TH  pending_duration      = "PT2M"

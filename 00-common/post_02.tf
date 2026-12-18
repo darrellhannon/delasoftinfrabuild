@@ -5,9 +5,44 @@ data "oci_core_vcns" "delasoft" {
   state          = "AVAILABLE"
 }
 
+data "oci_core_subnet" "dmzpublic-edgeweb" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "sn-dmzpublic-edgeweb"
+}
+data "oci_core_subnet" "dmzprivate-webservice" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "sn-dmzprivate-webservice"
+}
+data "oci_core_subnet" "internal-apigateway" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "sn-internal-apigateway"
+}
+data "oci_core_subnet" "internal-apifunction" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "sn-internal-apifunction"
+}
+data "oci_core_subnet" "internal-database" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = local.vcn_id
+  display_name   = "sn-internal-database"
+}
+
 locals {
   vcn_id = data.oci_core_vcns.delasoft.virtual_networks[0].id
+
+  sn-dmzpublic-edgeweb     = data.oci_core_subnet.dmzpublic-edgeweb.subnets[0].id
+  sn-dmzprivate-webservice = data.oci_core_subnet.dmzprivate-webservice.subnets[0].id
+  sn-internal-apigateway   = data.oci_core_subnet.internal-apigateway.subnets[0].id
+  sn-internal-apifunction  = data.oci_core_subnet.internal-apifunction.subnets[0].id
+  sn-internal-database     = data.oci_core_subnet.internal-database.subnets[0].id
 }
+
+
+
 
 
 ###################################################
