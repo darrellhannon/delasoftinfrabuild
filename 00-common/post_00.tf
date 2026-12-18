@@ -20,3 +20,44 @@ provider "oci" {
   region = var.region
 }
 
+locals {
+  compartments = {
+    "cmp-infra"      = "Infrastructure general compartment"
+    "cmp-dmzpublic"  = "Public DMZ compartment"
+    "cmp-dmzprivate" = "Private DMZ compartment"
+    "cmp-internal"   = "Internal workloads compartment"
+    "cmp-network"    = "Infrastructure network component compartment"
+  }
+}
+
+variable "vcn_cidrs" {
+  description = "CIDR blocks for the VCN"
+  type        = list(string)
+  default     = [
+      "10.100.0.0/16"
+     ,"10.101.0.0/16"
+     ,"10.102.0.0/16"
+  ]
+}
+
+variable "subnet_cidrs" {
+  description = "Lookup dictionary mapping subnet names to their allocated CIDR blocks"
+  type        = map(string)
+  default = {
+    "sn-dmzpublic-edgeweb"     = "10.100.0.0/24"
+    "sn-dmzprivate-webservice" = "10.101.0.0/24"
+    "sn-internal-apigateway"   = "10.102.0.0/24"
+    "sn-internal-apifunction"  = "10.102.1.0/24"
+    "sn-internal-database"     = "10.102.2.0/24"
+  }
+}
+
+# Fetch all OCI regional services (Object Storage, Vault, etc.) for the Service Gateway
+data "oci_core_services" "all_oci_services" {
+  filter {
+    name   = "name"
+    values = ["All .* Services In Oracle Services Network"]
+    regex  = true
+  }
+}
+

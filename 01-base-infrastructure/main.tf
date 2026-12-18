@@ -1,14 +1,4 @@
 
-locals {
-  compartments = {
-    "cmp-infra"      = "Infrastructure general compartment"
-    "cmp-dmzpublic"  = "Public DMZ compartment"
-    "cmp-dmzprivate" = "Private DMZ compartment"
-    "cmp-internal"   = "Internal workloads compartment"
-    "cmp-network"    = "Infrastructure network component compartment"
-  }
-}
-
 resource "oci_identity_compartment" "all" {
   for_each = local.compartments
     compartment_id = var.tenancy_ocid

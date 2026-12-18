@@ -1,46 +1,21 @@
 
-terraform {
-  required_providers {
-    oci = {
-      source = "oracle/oci"
-    }
-  }
-}
-
-# Automatically populated by OCI Resource Manager at runtime
-variable "tenancy_ocid" {
-  type = string
-}
-variable "region" {
-  type = string
-}
-
-# Resource Manager automatically authenticates via Resource Principal
-provider "oci" {
-  region = var.region
+# Retrieve all active compartments in the tenancy
+data "oci_identity_compartments" "all" {
+  compartment_id            = var.tenancy_ocid
+  compartment_id_in_subtree = true
+  access_level              = "ANY"
+  state                     = "ACTIVE"
 }
 
 locals {
-  compartments = {
-    "cmp-infra"      = "Infrastructure general compartment"
-    "cmp-dmzpublic"  = "Public DMZ compartment"
-    "cmp-dmzprivate" = "Private DMZ compartment"
-    "cmp-internal"   = "Internal workloads compartment"
-    "cmp-network"    = "Infrastructure network component compartment"
+  # Create a map of compartment objects keyed by their name
+  #   cmp-infra
+  #   cmp-dmzpublic
+  #   cmp-dmzprivate
+  #   cmp-internal
+  #   cmp-network
+  compartments_by_name = {
+    for c in data.oci_identity_compartments.all.compartments : c.name => c
   }
-}
-
-resource "oci_identity_compartment" "all" {
-  for_each = local.compartments
-    compartment_id = var.tenancy_ocid
-    name           = each.key
-    description    = each.value
-    enable_delete  = false
-}
-
-# Export the new OCIDs so downstream stacks can reference them
-output "compartment_ocids" {
-  description = "Map of compartment names to their OCIDs"
-  value       = { for k, v in oci_identity_compartment.all : k => v.id }
 }
 
