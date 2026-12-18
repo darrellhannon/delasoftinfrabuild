@@ -1,8 +1,14 @@
 
 terraform {
+  required_version = ">= 1.5.0"
   required_providers {
     oci = {
-      source = "oracle/oci"
+      source  = "oracle/oci"
+      version = ">= 6.0.0"
+    }
+    tls = {
+      source  = "hashicorp/tls"
+      version = ">= 4.0.0"
     }
   }
 }
@@ -57,6 +63,7 @@ variable "subnet_cidrs" {
     "sn-internal-database"     = "10.102.2.0/24"
   }
 }
+
 
 # Fetch all OCI regional services (Object Storage, Vault, etc.) for the Service Gateway
 data "oci_core_services" "all_oci_services" {

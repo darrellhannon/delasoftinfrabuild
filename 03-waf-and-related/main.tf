@@ -4,11 +4,85 @@ variable "backend_port_web" {
   type        = number
   default     = 8443
 }
-variable "backend_use_ssl" {
-  description = "Enable end-to-end TLS between Load Balancer and backends"
-  type        = bool
-  default     = true
+variable "backend_ips" {
+  description = "Private IPs of production web backends in sn-dmzprivate-webservice (10.101.0.0/24)"
+  type        = list(string)
+  default     = ["10.101.0.10", "10.101.0.11"]
 }
+variable "oci_certificate_id" {
+  description = "OCID of the public TLS certificate in OCI Certificates service for port 443"
+  type        = string
+}
+variable "blocked_cidrs" {
+  description = "Malicious or untrusted CIDR ranges to block at the edge"
+  type        = list(string)
+  default     = ["203.0.113.0/24", "198.51.100.14/32"]
+}
+variable "trusted_admin_cidrs" {
+  description = "Corporate/VPN CIDRs permitted to access /admin or /metrics paths"
+  type        = list(string)
+  default     = ["192.0.2.0/24"]
+}
+variable "allowed_countries" {
+  description = "ISO 3166-1 alpha-2 country codes allowed to access the application"
+  type        = list(string)
+  default     = ["AU", "NZ"]
+}
+
+
+#TH# ########################################################################################################################
+#TH# CERTIFICATES
+#TH# ########################################################################################################################
+#TH# Generates internal Root CA and signed backend TLS certificate in memory (with backend_ips in the SAN list) and
+#TH# registers the Root CA as an OCI CA Bundle in cmp-infra.
+#TH
+#TH# 1. Generate Internal Root CA Key & Self-Signed Certificate (10-year validity)
+#THresource "tls_private_key" "root_ca" {
+#TH  algorithm = "RSA"
+#TH  rsa_bits  = 4096
+#TH}
+#THresource "tls_self_signed_cert" "root_ca" {
+#TH  private_key_pem       = tls_private_key.root_ca.private_key_pem
+#TH  is_ca_certificate     = true
+#TH  validity_period_hours = 87600
+#TH  allowed_uses          = ["cert_signing", "crl_signing"]
+#TH  subject {
+#TH    common_name  = "delasoft-internal-root-ca"
+#TH    organization = "Production Internal PKI"
+#TH  }
+#TH}
+#TH
+#TH# 2. Generate Backend Server Private Key & CSR (3-year validity)
+#THresource "tls_private_key" "backend_key" {
+#TH  algorithm = "RSA"
+#TH  rsa_bits  = 2048
+#TH}
+#THresource "tls_cert_request" "backend_csr" {
+#TH  private_key_pem = tls_private_key.backend_key.private_key_pem
+#TH  ip_addresses    = var.backend_ips
+#TH  dns_names       = ["https://oraclevcn.com"]
+#TH  subject {
+#TH    common_name  = "https://oraclevcn.com"
+#TH    organization = "Production DMZ Private"
+#TH  }
+#TH}
+#THresource "tls_locally_signed_cert" "backend" {
+#TH  cert_request_pem      = tls_cert_request.backend_csr.cert_request_pem
+#TH  ca_private_key_pem    = tls_private_key.root_ca.private_key_pem
+#TH  ca_cert_pem           = tls_self_signed_cert.root_ca.cert_pem
+#TH  validity_period_hours = 26280
+#TH  allowed_uses          = ["key_encipherment", "digital_signature", "server_auth"]
+#TH}
+#TH
+#TH# 3. Register Root CA in OCI Certificates (CA Bundle) in cmp-infra
+#THresource "oci_certificates_management_ca_bundle" "backend" {
+#TH  compartment_id = local.cmp_infra
+#TH  name           = "cabundle-delasoft-dmzprivate-backends"
+#TH  description    = "Internal Root CA trusted by Edge Load Balancer for sn-dmzprivate-webservice"
+#TH  ca_bundle_pem  = tls_self_signed_cert.root_ca.cert_pem
+#TH}
+#TH
+
 
 # ########################################################################################################################
 # NSG and rules for the edge load balancer
@@ -108,30 +182,27 @@ resource "oci_load_balancer_load_balancer" "lb_edge" {
   }
 }
 
-# Production Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
-#resource "oci_load_balancer_backend_set" "webservice" {
-#  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
-#  name             = "bes-dmzprivate-webservice"
-#  policy           = "LEAST_CONNECTIONS"
-#  health_checker {
-#    protocol          = var.backend_use_ssl ? "HTTPS" : "HTTP"
-#    port              = var.backend_port_web
-#    url_path          = "/health"
-#    return_code       = 200
-#    interval_ms       = 5000
-#    timeout_in_millis = 2000
-#    retries           = 3
-#  }
-#  dynamic "ssl_configuration" {
-#    for_each = var.backend_use_ssl ? [1] : []
-#    content {
-#      trusted_certificate_authority_ids = var.oci_ca_bundle_id != null ? [var.oci_ca_bundle_id] : []
-#      verify_peer_certificate           = var.oci_ca_bundle_id != null ? true : false
-#      verify_depth                      = 3
-#      protocols                         = ["TLSv1.2", "TLSv1.3"]
-#    }
-#  }
-#}
+#TH# Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
+#THresource "oci_load_balancer_backend_set" "webservice" {
+#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+#TH  name             = "bes-dmzprivate-webservice"
+#TH  policy           = "LEAST_CONNECTIONS"
+#TH  health_checker {
+#TH    protocol          = "HTTPS"
+#TH    port              = var.backend_port_web
+#TH    url_path          = "/health"
+#TH    return_code       = 200
+#TH    interval_ms       = 5000
+#TH    timeout_in_millis = 2000
+#TH    retries           = 3
+#TH  }
+#TH  ssl_configuration {
+#TH    trusted_certificate_authority_ids = [oci_certificates_management_ca_bundle.backend.id]
+#TH    verify_peer_certificate           = true
+#TH    verify_depth                      = 3
+#TH    protocols                         = ["TLSv1.2", "TLSv1.3"]
+#TH  }
+#TH}
 
 #THresource "oci_load_balancer_backend" "webservice_nodes" {
 #TH  for_each         = toset(var.backend_ips)
@@ -524,3 +595,36 @@ resource "oci_load_balancer_load_balancer" "lb_edge" {
 #TH
 #TH
 #TH
+
+
+
+# ###############################################################################################################################
+# OUTPUT
+# ###############################################################################################################################
+# Exports the Load Balancer public IPs, backend NSG ID, and the sensitive PEM blocks for your backend web servers.
+output "lb_edge_public_ips" {
+  description = "Point your production DNS A records to these IPs"
+  value       = oci_load_balancer_load_balancer.lb_edge.ip_address_details[*].ip_address
+}
+output "nsg_webservice_id" {
+  description = "Attach this NSG ID to your backend instances/VNICs in sn-dmzprivate-webservice"
+  value       = oci_core_network_security_group.nsg_webservice.id
+}
+output "waf_policy_id" {
+  value = oci_waf_web_app_firewall_policy.prod_waf_policy.id
+}
+output "secops_notification_topic_id" {
+  description = "Subscribe your email/PagerDuty/Slack webhook to this ONS topic"
+  value       = oci_ons_notification_topic.secops_alerts.id
+}
+output "backend_server_certificate_pem" {
+  description = "Signed backend TLS certificate PEM (save as backend.crt on your web servers)"
+  value       = tls_locally_signed_cert.backend_cert.cert_pem
+  sensitive   = true
+}
+output "backend_server_private_key_pem" {
+  description = "Backend TLS private key PEM (save as backend.key on your web servers)"
+  value       = tls_private_key.backend_key.private_key_pem
+  sensitive   = true
+}
+
