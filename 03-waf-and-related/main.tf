@@ -675,29 +675,29 @@ resource "oci_load_balancer_load_balancer" "lb_edge" {
 # OUTPUT
 # ###############################################################################################################################
 # Exports the Load Balancer public IPs, backend NSG ID, and the sensitive PEM blocks for your backend web servers.
-output "lb_edge_public_ips" {
-  description = "Point your production DNS A records to these IPs"
-  value       = oci_load_balancer_load_balancer.lb_edge.ip_address_details[*].ip_address
-}
-output "nsg_webservice_id" {
-  description = "Attach this NSG ID to your backend instances/VNICs in sn-dmzprivate-webservice"
-  value       = oci_core_network_security_group.nsg_webservice.id
-}
-output "waf_policy_id" {
-  value = oci_waf_web_app_firewall_policy.prod_waf_policy.id
-}
-output "secops_notification_topic_id" {
-  description = "Subscribe your email/PagerDuty/Slack webhook to this ONS topic"
-  value       = oci_ons_notification_topic.secops_alerts.id
-}
-output "backend_server_certificate_pem" {
-  description = "Signed backend TLS certificate PEM (save as backend.crt on your web servers)"
-  value       = tls_locally_signed_cert.backend_cert.cert_pem
-  sensitive   = true
-}
-output "backend_server_private_key_pem" {
-  description = "Backend TLS private key PEM (save as backend.key on your web servers)"
-  value       = tls_private_key.backend_key.private_key_pem
-  sensitive   = true
-}
-
+#THoutput "lb_edge_public_ips" {
+#TH  description = "Point your production DNS A records to these IPs"
+#TH  value       = oci_load_balancer_load_balancer.lb_edge.ip_address_details[*].ip_address
+#TH}
+#THoutput "nsg_webservice_id" {
+#TH  description = "Attach this NSG ID to your backend instances/VNICs in sn-dmzprivate-webservice"
+#TH  value       = oci_core_network_security_group.nsg_webservice.id
+#TH}
+#THoutput "waf_policy_id" {
+#TH  value = oci_waf_web_app_firewall_policy.prod_waf_policy.id
+#TH}
+#THoutput "secops_notification_topic_id" {
+#TH  description = "Subscribe your email/PagerDuty/Slack webhook to this ONS topic"
+#TH  value       = oci_ons_notification_topic.secops_alerts.id
+#TH}
+#THoutput "backend_server_certificate_pem" {
+#TH  description = "Signed backend TLS certificate PEM (save as backend.crt on your web servers)"
+#TH  value       = tls_locally_signed_cert.backend_cert.cert_pem
+#TH  sensitive   = true
+#TH}
+#THoutput "backend_server_private_key_pem" {
+#TH  description = "Backend TLS private key PEM (save as backend.key on your web servers)"
+#TH  value       = tls_private_key.backend_key.private_key_pem
+#TH  sensitive   = true
+#TH}
+#TH
