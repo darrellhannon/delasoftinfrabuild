@@ -133,6 +133,55 @@ resource "oci_core_subnet" "internal-database" {
 
 
 # ==============================================================================
+resource "oci_core_drg" "this" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  display_name   = "drg-delasoft"
+}
+
+resource "oci_core_drg_attachment" "delasoft" {
+  drg_id = oci_core_drg.this.id
+  vcn_id = oci_core_vcn.delasoft.id
+}
+resource "oci_core_drg_attachment" "claude" {
+  drg_id = oci_core_drg.this.id
+  vcn_id = var.vcn_id_claude
+}
+
+# Route traffic to/from VCNs via the DRG
+resource "oci_core_route_table" "delasoft" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = oci_core_vcn.delasoft.id
+  display_name   = "rt-vcn-delasoft"
+  route_rules {
+    destination       = "10.11.0.0/16"        # claude
+    destination_type  = "CIDR_BLOCK"
+    network_entity_id = oci_core_drg.this.id
+  }
+}
+resource "oci_core_route_table" "claude" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  vcn_id         = var.vcn_id_claude
+  display_name   = "rt-vcn-claude"
+  route_rules {
+    destination       = "10.100.0.0/16"       # dmzpublic
+    destination_type  = "CIDR_BLOCK"
+    network_entity_id = oci_core_drg.this.id
+  }
+  route_rules {
+    destination       = "10.101.0.0/16"       # dmzprivate
+    destination_type  = "CIDR_BLOCK"
+    network_entity_id = oci_core_drg.this.id
+  }
+  route_rules {
+    destination       = "10.102.0.0/16"       # internal
+    destination_type  = "CIDR_BLOCK"
+    network_entity_id = oci_core_drg.this.id
+  }
+}
+
+# ==============================================================================
+
+# ==============================================================================
 # OUTPUTS
 output "vcn_id" {
   value = oci_core_vcn.delasoft.id

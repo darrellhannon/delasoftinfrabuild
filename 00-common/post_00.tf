@@ -36,6 +36,12 @@ locals {
   }
 }
 
+variable "vcn_id_claude" {
+  description = "VCN id for the infra used by claude"
+  type        = string
+  default     = "ocid1.vcn.oc1.ap-sydney-1.amaaaaaad6sphmqa5i2ihxjl6wyhomusaeapzayzvtz5awlznmmt7jx7jpbq"
+}
+
 variable "vcn_name" {
   description = "VCN display name"
   type        = string
