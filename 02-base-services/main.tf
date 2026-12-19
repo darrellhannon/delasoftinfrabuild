@@ -63,6 +63,12 @@ resource "oci_core_route_table" "dmzprivate" {
     network_entity_id = oci_core_nat_gateway.delasoft.id
   }
   route_rules {
+    description       = "Traffic for claude infrastructure"
+    destination       = "10.11.0.0/16"
+    destination_type  = "CIDR_BLOCK"
+    network_entity_id = oci_core_drg.this.id
+  }
+  route_rules {
     description       = "Private route to OCI Services (Vault, Object Storage)"
     destination       = data.oci_core_services.all_oci_services.services[0].cidr_block
     destination_type  = "SERVICE_CIDR_BLOCK"
