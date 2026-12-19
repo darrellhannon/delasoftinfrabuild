@@ -134,7 +134,7 @@ resource "oci_core_network_security_group" "nsg_webservice" {
 }
 # Allow SSH from admin infra
 resource "oci_core_network_security_group_security_rule" "ingress_ssh" {
-  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
   direction                 = "INGRESS"
   protocol                  = "6"
   source                    = "10.11.1.234/32"
