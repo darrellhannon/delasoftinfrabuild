@@ -136,7 +136,7 @@ resource "oci_core_network_security_group_security_rule" "ingress_ssh" {
   network_security_group_id = oci_core_network_security_group.nsg_webservers.id
   direction                 = "INGRESS"
   protocol                  = "6"
-  source                    = "103.90.50.2/32"
+  source                    = "10.11.1.234/32"
   source_type               = "CIDR_BLOCK"
   tcp_options {
     destination_port_range {
