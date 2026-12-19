@@ -10,7 +10,7 @@ resource "oci_core_vcn" "delasoft" {
 # Adopt the VCNs default security list and clears all rules
 resource "oci_core_default_security_list" "delasoft" {
   manage_default_resource_id = oci_core_vcn.delasoft.default_security_list_id
-  display_name               = "Default Security List (Disabled)"
+  display_name               = "sl-vcn-delasoft"
   # blank: removes all default rules ingress and egress
 }
 

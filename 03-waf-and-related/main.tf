@@ -30,59 +30,40 @@ variable "allowed_countries" {
   default     = ["AU", "NZ"]
 }
 
+# ########################################################################################################################
+# CERTIFICATES
+# ########################################################################################################################
+# loaded by hand using console into a vault on OCI
+# --------------------------------------------------------
+#  - delasoft-public-cert (cert.pem)             /etc/letsencrypt/live/delasoft.com.au/cert.pem
+#  - delasoft-public-chain (chain.pem)           /etc/letsencrypt/live/delasoft.com.au/chain.pem
+#  - delasoft-public-privkey (privkey.pem)       /etc/letsencrypt/live/delasoft.com.au/privkey.pem
+#  - caddy-internal-root-ca (caddy-root.crt)     /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+#  - caddy-internal-int-root-ca (caddy-root.crt) /var/lib/caddy/.local/share/caddy/pki/authorities/local/intermediate.crt + /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+# ... then OCIDs of the above used in the data modules below ...
+data "oci_secrets_secretbundle" "public_cert" {
+  secret_id = "ocid1.vaultsecret.oc1.ap-sydney-1.amaaaaaad6sphmqacdoz4to5qxaov6gxrtfipjj3l6bycitrwmnbcac3x5aa"
+}
+data "oci_secrets_secretbundle" "public_chain" {
+  secret_id = "ocid1.vaultsecret.oc1.ap-sydney-1.amaaaaaad6sphmqaknz52fjjq5lq26omlauvnv4245ytvvvc7wm5mxsv5zcq"
+}
+data "oci_secrets_secretbundle" "public_privkey" {
+  secret_id = "ocid1.vaultsecret.oc1.ap-sydney-1.amaaaaaad6sphmqaupqhu4xiwsnu7ztksybiysutiw7gmezhxy4m5cxqqcra"
+}
+data "oci_secrets_secretbundle" "caddy_ca" {
+  secret_id = "ocid1.vaultsecret.oc1.ap-sydney-1.amaaaaaad6sphmqaanefet5fvjkkk72h5lf4gc63lwjv66ub4jxclrsllvzq"
+}
 
-#TH# ########################################################################################################################
-#TH# CERTIFICATES
-#TH# ########################################################################################################################
-#TH# Generates internal Root CA and signed backend TLS certificate in memory (with backend_ips in the SAN list) and
-#TH# registers the Root CA as an OCI CA Bundle in cmp-infra.
-#TH
-#TH# 1. Generate Internal Root CA Key & Self-Signed Certificate (10-year validity)
-#THresource "tls_private_key" "root_ca" {
-#TH  algorithm = "RSA"
-#TH  rsa_bits  = 4096
-#TH}
-#THresource "tls_self_signed_cert" "root_ca" {
-#TH  private_key_pem       = tls_private_key.root_ca.private_key_pem
-#TH  is_ca_certificate     = true
-#TH  validity_period_hours = 87600
-#TH  allowed_uses          = ["cert_signing", "crl_signing"]
-#TH  subject {
-#TH    common_name  = "delasoft-internal-root-ca"
-#TH    organization = "Production Internal PKI"
-#TH  }
-#TH}
-#TH
-#TH# 2. Generate Backend Server Private Key & CSR (3-year validity)
-#THresource "tls_private_key" "backend_key" {
-#TH  algorithm = "RSA"
-#TH  rsa_bits  = 2048
-#TH}
-#THresource "tls_cert_request" "backend_csr" {
-#TH  private_key_pem = tls_private_key.backend_key.private_key_pem
-#TH  ip_addresses    = var.backend_ips
-#TH  dns_names       = ["https://oraclevcn.com"]
-#TH  subject {
-#TH    common_name  = "https://oraclevcn.com"
-#TH    organization = "Production DMZ Private"
-#TH  }
-#TH}
-#THresource "tls_locally_signed_cert" "backend" {
-#TH  cert_request_pem      = tls_cert_request.backend_csr.cert_request_pem
-#TH  ca_private_key_pem    = tls_private_key.root_ca.private_key_pem
-#TH  ca_cert_pem           = tls_self_signed_cert.root_ca.cert_pem
-#TH  validity_period_hours = 26280
-#TH  allowed_uses          = ["key_encipherment", "digital_signature", "server_auth"]
-#TH}
-#TH
-#TH# 3. Register Root CA in OCI Certificates (CA Bundle) in cmp-infra
-#THresource "oci_certificates_management_ca_bundle" "backend" {
-#TH  compartment_id = local.cmp_infra
-#TH  name           = "cabundle-delasoft-dmzprivate-backends"
-#TH  description    = "Internal Root CA trusted by Edge Load Balancer for sn-dmzprivate-webservice"
-#TH  ca_bundle_pem  = tls_self_signed_cert.root_ca.cert_pem
-#TH}
-#TH
+
+# ########################################################################################################################
+# RESERVED PUBLIC IP :   Reserved Public IPv4 (Persists across LB reboots/recreations)
+# ########################################################################################################################
+resource "oci_core_public_ip" "rip_lb" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  lifetime       = "RESERVED"
+  display_name   = "rip-lb-delasoft"
+}
+
 
 
 # ########################################################################################################################
@@ -91,13 +72,13 @@ variable "allowed_countries" {
 # Create stateful NSG so Load Balancer accepts only 80/443 from the internet and forwards
 #  only to the private web service subnet on var.backend_web_port.
 
-# Edge Load Balancer NSG in cmp-dmzpublic
+# Public Edge Load Balancer NSG in cmp-dmzpublic
 resource "oci_core_network_security_group" "nsg_lb_edge" {
   compartment_id = local.compartments_by_name["cmp-network"].id
   vcn_id         = local.vcn_id
   display_name   = "nsg-lb-edge-dmzpublic"
 }
-# Allow HTTPS (443) from Internet
+# LB NSG: Allow Inbound HTTPS from Internet (WAF inspects inline at the LB)
 resource "oci_core_network_security_group_security_rule" "lb_ingress_https" {
   network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
   direction                 = "INGRESS"
@@ -122,6 +103,20 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_http" {
     destination_port_range {
       min = 80
       max = 80
+    }
+  }
+}
+# LB NSG: Allow Outbound HTTPS only to Caddy NSG
+resource "oci_core_network_security_group_security_rule" "lb_egress_to_caddy" {
+  network_security_group_id = oci_core_network_security_group.nsg_lb_edge.id
+  direction                 = "EGRESS"
+  protocol                  = "6"
+  destination               = oci_core_network_security_group.nsg_webservice.id
+  destination_type          = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
     }
   }
 }
@@ -160,7 +155,8 @@ resource "oci_core_network_security_group_security_rule" "lb_egress_to_webservic
     }
   }
 }
-resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_from_lb" {
+# Caddy NSG: Allow Inbound HTTPS strictly from LB NSG
+resource "oci_core_network_security_group_security_rule" "caddy_ingress_from_lb" {
   network_security_group_id = oci_core_network_security_group.nsg_webservice.id
   direction                 = "INGRESS"
   protocol                  = "6"
@@ -250,10 +246,37 @@ resource "oci_load_balancer_load_balancer" "lb_edge" {
   is_private                 = false
   network_security_group_ids = [oci_core_network_security_group.nsg_lb_edge.id]
   shape_details {
-    minimum_bandwidth_in_mbps = 100
-    maximum_bandwidth_in_mbps = 1000
+    minimum_bandwidth_in_mbps = 10
+    maximum_bandwidth_in_mbps = 100
+  }
+  reserved_ips {
+    id = oci_core_public_ip.rip_lb.id
   }
 }
+
+
+# ########################################################################################################################
+# LOADBALANCER CERTIFICATES
+# ########################################################################################################################
+resource "oci_load_balancer_certificate" "public_cert" {
+  load_balancer_id   = oci_load_balancer_load_balancer.lb_edge.id
+  certificate_name   = "delasoft-public-cert-${substr(sha256(data.oci_secrets_secretbundle.public_cert.secret_bundle_content[0].content), 0, 8)}"
+  public_certificate = base64decode(data.oci_secrets_secretbundle.public_cert.secret_bundle_content[0].content)
+  ca_certificate     = base64decode(data.oci_secrets_secretbundle.public_chain.secret_bundle_content[0].content)
+  private_key        = base64decode(data.oci_secrets_secretbundle.public_privkey.secret_bundle_content[0].content)
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+resource "oci_load_balancer_certificate" "caddy_internal_ca" {
+  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+  certificate_name = "caddy-internal-root-ca"
+  ca_certificate   = base64decode(data.oci_secrets_secretbundle.caddy_ca.secret_bundle_content[0].content)
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 
 #TH# Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
 #THresource "oci_load_balancer_backend_set" "webservice" {
@@ -540,7 +563,8 @@ resource "oci_load_balancer_load_balancer" "lb_edge" {
 #TH      type                       = "PROTECTION"
 #TH      action_name                = "checkAction" # Change to "block403Action" after 48-72h of log tuning
 #TH      is_body_inspection_enabled = true
-#TH                                                                                                                                                                                                                     dynamic "protection_capabilities" {
+#TH
+#TH      dynamic "protection_capabilities" {
 #TH        for_each = data.oci_waf_protection_capabilities.owasp_request.protection_capability_collection[0].items
 #TH        content {
 #TH          key     = protection_capabilities.value.key

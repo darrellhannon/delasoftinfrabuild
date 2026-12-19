@@ -59,11 +59,12 @@ resource "oci_core_instance" "caddy_node" {
       # Install Caddy from official apt repository
       apt-get update
       apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl
-      curl -1sLf 'https://cloudsmith.io' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-      curl -1sLf 'https://cloudsmith.io' | tee /etc/apt/sources.list.d/caddy-stable.list
-      apt-get update
-      apt-get install -y caddy
-
+      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list
+      chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      chmod o+r /etc/apt/sources.list.d/caddy-stable.list
+      apt update
+      apt install -y caddy
       # Enable and start Caddy
       systemctl enable --now caddy
     EOF
