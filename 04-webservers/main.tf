@@ -67,6 +67,7 @@ resource "oci_core_instance" "caddy_node" {
       apt install -y caddy
       # Enable and start Caddy
       systemctl enable --now caddy
+
     EOF
     )
   }
@@ -74,6 +75,9 @@ resource "oci_core_instance" "caddy_node" {
     subnet_id        = local.sn-dmzprivate-webservice
     assign_public_ip = false
     nsg_ids          = [data.oci_core_network_security_groups.nsg_webservice.network_security_groups[0].id]
+  }
+  lifecycle {
+    ignore_changes  = [ defined_tags,metadata ]
   }
 }
 

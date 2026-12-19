@@ -55,16 +55,6 @@ data "oci_secrets_secretbundle" "caddy_ca" {
 }
 
 
-# ########################################################################################################################
-# RESERVED PUBLIC IP :   Reserved Public IPv4 (Persists across LB reboots/recreations)
-# ########################################################################################################################
-resource "oci_core_public_ip" "rip_lb" {
-  compartment_id = local.compartments_by_name["cmp-network"].id
-  lifetime       = "RESERVED"
-  display_name   = "rip-lb-delasoft"
-}
-
-
 
 # ########################################################################################################################
 # NSG and rules for the edge load balancer
@@ -228,6 +218,19 @@ resource "oci_core_network_security_group_security_rule" "egress_all" {
 ###################################################################
 ###################################################################
 
+# ########################################################################################################################
+# RESERVED PUBLIC IP :   Reserved Public IPv4 (Persists across LB reboots/recreations)
+# ########################################################################################################################
+resource "oci_core_public_ip" "rip_lb" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  lifetime       = "RESERVED"
+  display_name   = "rip-lb-delasoft"
+  lifecycle {
+    ignore_changes = [ private_ip_id ]
+  }
+}
+
+
 
 # ########################################################################################################################
 # The Edge Load Balancer
@@ -270,7 +273,7 @@ resource "oci_load_balancer_certificate" "public_cert" {
 }
 resource "oci_load_balancer_certificate" "caddy_internal_ca" {
   load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
-  certificate_name = "caddy-internal-root-ca"
+  certificate_name = "caddy-internal-root-ca-${substr(sha256(data.oci_secrets_secretbundle.caddy_ca.secret_bundle_content[0].content), 0, 8)}"
   ca_certificate   = base64decode(data.oci_secrets_secretbundle.caddy_ca.secret_bundle_content[0].content)
   lifecycle {
     create_before_destroy = true
