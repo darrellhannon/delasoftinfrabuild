@@ -173,23 +173,23 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
     }
   }
 }
+# Allow all outbound traffic (required for apt updates, Let's Encrypt ACME, etc.)
+resource "oci_core_network_security_group_security_rule" "egress_all" {
+  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
+  direction                 = "EGRESS"
+  protocol                  = "all"
+  destination               = "0.0.0.0/0"
+  destination_type          = "CIDR_BLOCK"
+}
 
 
 #----
 ###################################################################
 # NEED ANY/ALL of these??? or taken care of above??????
 ###################################################################
-#TH# Allow all outbound traffic (required for apt updates, Let's Encrypt ACME, etc.)
-#THresource "oci_core_network_security_group_security_rule" "egress_all" {
-#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
-#TH  direction                 = "EGRESS"
-#TH  protocol                  = "all"
-#TH  destination               = "0.0.0.0/0"
-#TH  destination_type          = "CIDR_BLOCK"
-#TH}
 #TH# Allow HTTP (TCP 80) from dummy CIDR
 #THresource "oci_core_network_security_group_security_rule" "ingress_http" {
-#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
 #TH  direction                 = "INGRESS"
 #TH  protocol                  = "6"
 #TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
@@ -203,7 +203,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH}
 #TH# Allow HTTPS (TCP 443) from dummy CIDR
 #THresource "oci_core_network_security_group_security_rule" "ingress_https_tcp" {
-#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
 #TH  direction                 = "INGRESS"
 #TH  protocol                  = "6"
 #TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
@@ -217,7 +217,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_backend_fro
 #TH}
 #TH# Allow HTTP/3 / QUIC (UDP 443) for Caddy from dummy CIDR
 #THresource "oci_core_network_security_group_security_rule" "ingress_https_udp" {
-#TH  network_security_group_id = oci_core_network_security_group.nsg_webservers.id
+#TH  network_security_group_id = oci_core_network_security_group.nsg_webservice.id
 #TH  direction                 = "INGRESS"
 #TH  protocol                  = "17" # UDP
 #TH  source                    = "103.90.50.2/32"              ################ CHANGE THSI TO LB only
