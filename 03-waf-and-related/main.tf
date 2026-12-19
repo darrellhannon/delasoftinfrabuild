@@ -12,6 +12,7 @@ variable "backend_ips" {
 variable "oci_certificate_id" {
   description = "OCID of the public TLS certificate in OCI Certificates service for port 443"
   type        = string
+  default     = null
 }
 variable "blocked_cidrs" {
   description = "Malicious or untrusted CIDR ranges to block at the edge"
