@@ -4,10 +4,10 @@ variable "backend_port_web" {
   type        = number
   default     = 8443
 }
-variable "backend_ips" {
+variable "caddy_node_ips" {
   description = "Private IPs of production web backends in sn-dmzprivate-webservice (10.101.0.0/24)"
   type        = list(string)
-  default     = ["10.101.0.10", "10.101.0.11"]
+  default     = [ "10.101.0.126" ]
 }
 variable "oci_certificate_id" {
   description = "OCID of the public TLS certificate in OCI Certificates service for port 443"
@@ -231,7 +231,6 @@ resource "oci_core_public_ip" "rip_lb" {
 }
 
 
-
 # ########################################################################################################################
 # The Edge Load Balancer
 # ########################################################################################################################
@@ -280,44 +279,43 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
   }
 }
 
+# Backend Set (OCI Native Encryption-in-Transit + HTTPS Health Check)
+resource "oci_load_balancer_backend_set" "caddy_backend_set" {
+  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+  name             = "bes-caddy-https"
+  policy           = "ROUND_ROBIN"
+  health_checker {
+    protocol          = "HTTPS"
+    port              = var.backend_port_web
+    url_path          = "/health"
+    return_code       = 200
+    interval_ms       = 10000
+    timeout_in_millis = 3000
+    retries           = 3
+  }
+  ssl_configuration {
+    certificate_name        = oci_load_balancer_certificate.caddy_internal_ca.certificate_name
+    verify_peer_certificate = true
+    verify_depth            = 3
+    protocols               = ["TLSv1.2", "TLSv1.3"]
+  }
+}
 
-#TH# Backend Set pointing to sn-dmzprivate-webservice (10.101.0.0/24)
-#THresource "oci_load_balancer_backend_set" "webservice" {
-#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
-#TH  name             = "bes-dmzprivate-webservice"
-#TH  policy           = "LEAST_CONNECTIONS"
-#TH  health_checker {
-#TH    protocol          = "HTTPS"
-#TH    port              = var.backend_port_web
-#TH    url_path          = "/health"
-#TH    return_code       = 200
-#TH    interval_ms       = 5000
-#TH    timeout_in_millis = 2000
-#TH    retries           = 3
-#TH  }
-#TH  ssl_configuration {
-#TH    trusted_certificate_authority_ids = [oci_certificates_management_ca_bundle.backend.id]
-#TH    verify_peer_certificate           = true
-#TH    verify_depth                      = 3
-#TH    protocols                         = ["TLSv1.2", "TLSv1.3"]
-#TH  }
-#TH}
+# Register the Caddy Nodes ...
+resource "oci_load_balancer_backend" "caddy_nodes" {
+  for_each = toset(var.caddy_node_ips)
+    load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
+    backendset_name  = oci_load_balancer_backend_set.caddy_backend_set.name
+    ip_address       = each.value
+    port             = var.backend_port_web
+    weight           = 1
+}
 
-#THresource "oci_load_balancer_backend" "webservice_nodes" {
-#TH  for_each         = toset(var.backend_ips)
-#TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
-#TH  backendset_name  = oci_load_balancer_backend_set.webservice.name
-#TH  ip_address       = each.value
-#TH  port             = var.backend_port_web
-#TH  weight           = 1
-#TH}
-#TH
 #TH# Empty dummy backend set for HTTP port 80 (prevents accidental cleartext backend routing)
 #THresource "oci_load_balancer_backend_set" "empty_redirect_bs" {
 #TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "bs-empty-http-redirect"
 #TH  policy           = "ROUND_ROBIN"
-#TH
 #TH  health_checker {
 #TH    protocol = "HTTP"
 #TH    port     = 80
@@ -329,17 +327,14 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #THresource "oci_load_balancer_rule_set" "http_to_https_redirect" {
 #TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "rs_http_to_https_redirect"
-#TH
 #TH  items {
 #TH    action        = "REDIRECT"
 #TH    response_code = 301
-#TH
 #TH    conditions {
 #TH      attribute_name  = "PATH"
 #TH      attribute_value = "/"
 #TH      operator        = "FORCE_LONGEST_PREFIX_MATCH"
 #TH    }
-#TH
 #TH    redirect_uri {
 #TH      protocol = "HTTPS"
 #TH      host     = "{host}"
@@ -354,19 +349,16 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #THresource "oci_load_balancer_rule_set" "security_headers" {
 #TH  load_balancer_id = oci_load_balancer_load_balancer.lb_edge.id
 #TH  name             = "rs_security_headers"
-#TH
 #TH  items {
 #TH    action = "ADD_HTTP_RESPONSE_HEADER"
 #TH    header = "Strict-Transport-Security"
 #TH    value  = "max-age=31536000; includeSubDomains; preload"
 #TH  }
-#TH
 #TH  items {
 #TH    action = "ADD_HTTP_RESPONSE_HEADER"
 #TH    header = "X-Content-Type-Options"
 #TH    value  = "nosniff"
 #TH  }
-#TH
 #TH  items {
 #TH    action = "ADD_HTTP_RESPONSE_HEADER"
 #TH    header = "X-Frame-Options"
@@ -374,28 +366,28 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH  }
 #TH}
 #TH
-#TH# HTTPS Listener (Port 443)
-#THresource "oci_load_balancer_listener" "https_listener" {
-#TH  load_balancer_id         = oci_load_balancer_load_balancer.lb_edge.id
-#TH  name                     = "listener-https-443"
-#TH  default_backend_set_name = oci_load_balancer_backend_set.webservice.name
-#TH  port                     = 443
-#TH  protocol                 = "HTTP"
+
+# HTTPS Listener (Terminates Public TLS)
+resource "oci_load_balancer_listener" "https_listener" {
+  load_balancer_id         = oci_load_balancer_load_balancer.lb_edge.id
+  name                     = "lsnr-https-dmzpublic"
+  default_backend_set_name = oci_load_balancer_backend_set.caddy_backend_set.name
+  port                     = 443
+  protocol                 = "HTTPS"
 #TH  rule_set_names           = [oci_load_balancer_rule_set.security_headers.name]
-#TH
 #TH  connection_configuration {
 #TH    idle_timeout_in_seconds = 60
 #TH  }
-#TH
-#TH  ssl_configuration {
-#TH    certificate_ids         = [var.oci_certificate_id]
-#TH    protocols               = ["TLSv1.2", "TLSv1.3"]
-#TH    cipher_suite_name       = "oci-modern-ssl-cipher-suite-v1"
+  ssl_configuration {
+    certificate_name        = oci_load_balancer_certificate.public_cert.certificate_name
+    verify_peer_certificate = false
+    cipher_suite_name       = "oci-modern-ssl-cipher-suite-v1"
+    protocols               = ["TLSv1.2", "TLSv1.3"]
 #TH    server_order_preference = "ENABLED"
-#TH    verify_peer_certificate = false
-#TH  }
-#TH}
-#TH
+  }
+}
+
+
 #TH# HTTP Listener (Port 80 -> 301 Redirect only)
 #THresource "oci_load_balancer_listener" "http_listener" {
 #TH  load_balancer_id         = oci_load_balancer_load_balancer.lb_edge.id
@@ -405,9 +397,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH  protocol                 = "HTTP"
 #TH  rule_set_names           = [oci_load_balancer_rule_set.http_to_https_redirect.name]
 #TH}
-#TH
-#TH
-#TH
 #TH
 #TH
 #TH
@@ -450,20 +439,49 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH  type              = "RESPONSE_PROTECTION_CAPABILITY"
 #TH}
 #TH
-#THresource "oci_waf_web_app_firewall_policy" "prod_waf_policy" {
-#TH  compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
-#TH  display_name   = "waf-policy-prod-edgeweb"
-#TH
+
+# OCI WAF Policy & Enforcement Point on Load Balancer
+resource "oci_waf_web_app_firewall_policy" "delasoft" {
+  compartment_id = local.compartments_by_name["cmp-network"].id
+  display_name   = "wafp-delasoft-dmzpublic"
+  actions {
+    name = "default-allow"
+    type = "ALLOW"
+  }
+  actions {
+    name = "block-403"
+    type = "RETURN_HTTP_RESPONSE"
+    code = 403
+    body {
+      type = "STATIC_TEXT"
+      text = "Access denied by OCI WAF."
+    }
+  }
+  request_protection {
+    rules {
+      name        = "owasp-protection"
+      type        = "PROTECTION"
+      action_name = "block-403"
+      protection_capabilities {
+        key     = "9420000" # SQL Injection protection capability
+        version = 1
+      }
+      protection_capabilities {
+        key     = "9410000" # XSS protection capability
+        version = 1
+      }
+    }
+  }
+}
+#TH ###################### REView and implement the below as needed ###############################
 #TH  actions {
 #TH    name = "allowAction"
 #TH    type = "ALLOW"
 #TH  }
-#TH
 #TH  actions {
 #TH    name = "checkAction"
 #TH    type = "CHECK"
 #TH  }
-#TH
 #TH  actions {
 #TH    name = "block403Action"
 #TH    type = "RETURN_HTTP_RESPONSE"
@@ -477,7 +495,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      value = "application/json"
 #TH    }
 #TH  }
-#TH
 #TH  actions {
 #TH    name = "rateLimit429Action"
 #TH    type = "RETURN_HTTP_RESPONSE"
@@ -495,11 +512,9 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      value = "60"
 #TH    }
 #TH  }
-#TH
 #TH  # 1. Request Access Control
 #TH  request_access_control {
 #TH    default_action_name = "allowAction"
-#TH
 #TH    rules {
 #TH      name               = "deny-blocklisted-ips"
 #TH      type               = "ACCESS_CONTROL"
@@ -507,7 +522,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      condition_language = "JMESPATH"
 #TH      condition          = "i_contains(connection.source.address, '${oci_waf_network_address_list.blocked_ips.id}')"
 #TH    }
-#TH
 #TH    rules {
 #TH      name               = "restrict-admin-paths-to-trusted-ips"
 #TH      type               = "ACCESS_CONTROL"
@@ -515,7 +529,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      condition_language = "JMESPATH"
 #TH      condition          = "(i_starts_with(http.request.url.path, '/admin') || i_starts_with(http.request.url.path, '/metrics')) && !i_contains(connection.source.address, '${oci_waf_network_address_list.trusted_admin_ips.id}')"
 #TH    }
-#TH
 #TH    rules {
 #TH      name               = "enforce-geo-allowlist"
 #TH      type               = "ACCESS_CONTROL"
@@ -524,7 +537,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      condition          = "!i_contains(${jsonencode(var.allowed_countries)}, connection.source.geo.countryCode)"
 #TH    }
 #TH  }
-#TH
 #TH  # 2. Request Rate Limiting (Auth endpoints + Global flood protection)
 #TH  request_rate_limiting {
 #TH    rules {
@@ -533,21 +545,18 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      action_name        = "rateLimit429Action"
 #TH      condition_language = "JMESPATH"
 #TH      condition          = "i_starts_with(http.request.url.path, '/login') || i_starts_with(http.request.url.path, '/auth') || i_starts_with(http.request.url.path, '/api/token')"
-#TH
 #TH      configurations {
 #TH        period_in_seconds          = 60
 #TH        requests_limit             = 10
 #TH        action_duration_in_seconds = 600
 #TH      }
 #TH    }
-#TH
 #TH    rules {
 #TH      name               = "global-flood-rate-limit"
 #TH      type               = "REQUEST_RATE_LIMITING"
 #TH      action_name        = "rateLimit429Action"
 #TH      condition_language = "JMESPATH"
 #TH      condition          = "i_starts_with(http.request.url.path, '/')"
-#TH
 #TH      configurations {
 #TH        period_in_seconds          = 60
 #TH        requests_limit             = 300
@@ -555,18 +564,15 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      }
 #TH    }
 #TH  }
-#TH
 #TH  # 3. Request Protection (OWASP CRS)
 #TH  request_protection {
 #TH    body_inspection_size_limit_in_bytes             = 16384
 #TH    body_inspection_size_limit_exceeded_action_name = "block403Action"
-#TH
 #TH    rules {
 #TH      name                       = "owasp-request-protections"
 #TH      type                       = "PROTECTION"
 #TH      action_name                = "checkAction" # Change to "block403Action" after 48-72h of log tuning
 #TH      is_body_inspection_enabled = true
-#TH
 #TH      dynamic "protection_capabilities" {
 #TH        for_each = data.oci_waf_protection_capabilities.owasp_request.protection_capability_collection[0].items
 #TH        content {
@@ -576,7 +582,6 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH      }
 #TH    }
 #TH  }
-#TH
 #TH  # 4. Response Protection (Prevent error/stack-trace leakage)
 #TH  response_protection {
 #TH    rules {
@@ -594,17 +599,17 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH    }
 #TH  }
 #TH}
-#TH
-#TH# Attach WAF Policy to Edge Load Balancer
-#THresource "oci_waf_web_app_firewall" "prod_edge_waf" {
-#TH  compartment_id             = local.compartments_by_name["cmp-dmzpublic"].id
-#TH  display_name               = "waf-prod-edgeweb"
-#TH  backend_type               = "LOAD_BALANCER"
-#TH  load_balancer_id           = oci_load_balancer_load_balancer.lb_edge.id
-#TH  web_app_firewall_policy_id = oci_waf_web_app_firewall_policy.prod_waf_policy.id
-#TH}
-#TH
-#TH
+
+# Attach WAF Policy to Edge Load Balancer
+resource "oci_waf_web_app_firewall" "delasoft" {
+  compartment_id             = local.compartments_by_name["cmp-network"].id
+  display_name               = "waf-lb-delasoft-dmzpublic"
+  backend_type               = "LOAD_BALANCER"
+  load_balancer_id           = oci_load_balancer_load_balancer.lb_edge.id
+  web_app_firewall_policy_id = oci_waf_web_app_firewall_policy.delasoft.id
+}
+
+
 #TH# ########################################################################################################################
 #TH# LOGGING
 #TH# ########################################################################################################################
@@ -629,7 +634,7 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH    compartment_id = local.compartments_by_name["cmp-dmzpublic"].id
 #TH    source {
 #TH      category    = "all"
-#TH      resource    = oci_waf_web_app_firewall.prod_edge_waf.id
+#TH      resource    = oci_waf_web_app_firewall.delasoft.id
 #TH      service     = "waf"
 #TH      source_type = "OCISERVICE"
 #TH    }
@@ -711,7 +716,7 @@ resource "oci_load_balancer_certificate" "caddy_internal_ca" {
 #TH  value       = oci_core_network_security_group.nsg_webservice.id
 #TH}
 #THoutput "waf_policy_id" {
-#TH  value = oci_waf_web_app_firewall_policy.prod_waf_policy.id
+#TH  value = oci_waf_web_app_firewall_policy.delasoft.id
 #TH}
 #THoutput "secops_notification_topic_id" {
 #TH  description = "Subscribe your email/PagerDuty/Slack webhook to this ONS topic"
