@@ -34,7 +34,7 @@ variable "allowed_countries" {
 # For outbound data protection
 data "oci_waf_protection_capabilities" "delasoft_outbound" {
   compartment_id    = local.compartments_by_name["cmp-network"].id
-  type              = "RESPONSE_PROTECTION"
+  type              = "RESPONSE_PROTECTION_CAPABILITY"
   is_latest_version = [true]
 }
 
