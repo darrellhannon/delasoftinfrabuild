@@ -373,7 +373,7 @@ resource "oci_load_balancer_listener" "https_listener" {
   name                     = "lsnr-https-dmzpublic"
   default_backend_set_name = oci_load_balancer_backend_set.caddy_backend_set.name
   port                     = 443
-  protocol                 = "HTTPS"
+  protocol                 = "HTTP"
 #TH  rule_set_names           = [oci_load_balancer_rule_set.security_headers.name]
 #TH  connection_configuration {
 #TH    idle_timeout_in_seconds = 60
