@@ -296,7 +296,7 @@ resource "oci_load_balancer_backend_set" "caddy_backend_set" {
   ssl_configuration {
     certificate_name        = oci_load_balancer_certificate.caddy_internal_ca.certificate_name
     verify_peer_certificate = false
-    verify_depth            = 3
+    verify_depth            = 1
     protocols               = ["TLSv1.2", "TLSv1.3"]
   }
 }
