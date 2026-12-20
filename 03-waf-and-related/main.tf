@@ -707,6 +707,10 @@ resource "oci_waf_web_app_firewall" "delasoft" {
 # OUTPUT
 # ###############################################################################################################################
 # Exports the Load Balancer public IPs, backend NSG ID, and the sensitive PEM blocks for your backend web servers.
+output "load_balancer_static_ipv4" {
+  value = oci_core_public_ip.rip_lb.ip_address
+}
+
 #THoutput "lb_edge_public_ips" {
 #TH  description = "Point your production DNS A records to these IPs"
 #TH  value       = oci_load_balancer_load_balancer.lb_edge.ip_address_details[*].ip_address
