@@ -105,8 +105,8 @@ resource "oci_core_network_security_group_security_rule" "lb_egress_to_caddy" {
   destination_type          = "NETWORK_SECURITY_GROUP"
   tcp_options {
     destination_port_range {
-      min = 443
-      max = 443
+      min = var.backend_port_web
+      max = var.backend_port_web
     }
   }
 }
