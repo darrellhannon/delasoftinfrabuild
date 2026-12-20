@@ -285,7 +285,7 @@ resource "oci_load_balancer_backend_set" "caddy_backend_set" {
   name             = "bes-caddy-https"
   policy           = "ROUND_ROBIN"
   health_checker {
-    protocol          = "HTTPS"
+    protocol          = "HTTP"
     port              = var.backend_port_web
     url_path          = "/health"
     return_code       = 200
