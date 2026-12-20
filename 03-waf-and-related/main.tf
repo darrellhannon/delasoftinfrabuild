@@ -30,6 +30,15 @@ variable "allowed_countries" {
   default     = ["AU", "NZ"]
 }
 
+
+# For outbound data protection
+data "oci_waf_protection_capabilities" "delasoft_outbound" {
+  compartment_id    = local.compartments_by_name["cmp-network"].id
+  type              = "RESPONSE_PROTECTION"
+  is_latest_version = true
+}
+
+
 # ########################################################################################################################
 # CERTIFICATES
 # ########################################################################################################################
@@ -445,23 +454,112 @@ resource "oci_waf_web_app_firewall_policy" "delasoft" {
   compartment_id = local.compartments_by_name["cmp-network"].id
   display_name   = "wafp-delasoft-dmzpublic"
   actions {
+    name = "CheckResponseOnly"
+    type = "CHECK"
+  }
+  actions {
     name = "default-allow"
     type = "ALLOW"
   }
   actions {
-    name = "block-403"
+    name = "block403Action"
     type = "RETURN_HTTP_RESPONSE"
     code = 403
     body {
       type = "STATIC_TEXT"
-      text = "Access denied by OCI WAF."
+      text = "{\"error\":\"Access denied by security policy\"}"
+    }
+    headers {
+      name  = "Content-Type"
+      value = "application/json"
+    }
+  }
+  actions {
+    name = "DummyMaintenancePage"
+    type = "RETURN_HTTP_RESPONSE"
+    code = 403
+    headers {
+      name  = "Content-Type"
+      value = "text/html; charset=utf-8"
+    }
+    body {
+      type = "STATIC_TEXT"
+      text = <<-HTML
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <title>Coming Soon</title>
+          <style>
+            body { font-family: sans-serif; text-align: center; padding-top: 15%; background: #f8fafc; color: #334155; }
+          </style>
+        </head>
+        <body>
+          <h1>Delasoft</h1>
+          <p>Our website is currently undergoing scheduled maintenance. Please check back soon.</p>
+        </body>
+        </html>
+      HTML
+    }
+  }
+  actions {
+    name = "rateLimit429Action"
+    type = "RETURN_HTTP_RESPONSE"
+    code = 429
+    body {
+      type = "STATIC_TEXT"
+      text = "{\"error\":\"Too many requests. Please retry later.\"}"
+    }
+    headers {
+      name  = "Content-Type"
+      value = "application/json"
+    }
+    headers {
+      name  = "Retry-After"
+      value = "60"
+    }
+  }
+  request_access_control {
+    default_action_name = "default-allow"
+    rules {
+      name               = "AllowOnlyTestingIP"
+      type               = "ACCESS_CONTROL"
+      condition_language = "JMESPATH"
+      condition          = "!contains(['103.90.50.2'], connection.source.address)"
+      action_name        = "DummyMaintenancePage"
+    }
+  }
+  request_rate_limiting {
+    rules {
+      name               = "auth-endpoint-brute-force-limit"
+      type               = "REQUEST_RATE_LIMITING"
+      action_name        = "rateLimit429Action"
+      condition_language = "JMESPATH"
+      condition          = "i_starts_with(http.request.url.path, '/login') || i_starts_with(http.request.url.path, '/auth') || i_starts_with(http.request.url.path, '/api/token')"
+      configurations {
+        period_in_seconds          = 60
+        requests_limit             = 10
+        action_duration_in_seconds = 600
+      }
+    }
+    rules {
+      name               = "global-flood-rate-limit"
+      type               = "REQUEST_RATE_LIMITING"
+      action_name        = "rateLimit429Action"
+      condition_language = "JMESPATH"
+      condition          = "i_starts_with(http.request.url.path, '/')"
+      configurations {
+        period_in_seconds          = 60
+        requests_limit             = 300
+        action_duration_in_seconds = 300
+      }
     }
   }
   request_protection {
     rules {
       name        = "owasp-protection"
       type        = "PROTECTION"
-      action_name = "block-403"
+      action_name = "block403Action"
       protection_capabilities {
         key     = "9420000" # SQL Injection protection capability
         version = 1
@@ -473,48 +571,11 @@ resource "oci_waf_web_app_firewall_policy" "delasoft" {
     }
   }
 }
+
 #TH ###################### REView and implement the below as needed ###############################
-#TH  actions {
-#TH    name = "allowAction"
-#TH    type = "ALLOW"
-#TH  }
-#TH  actions {
-#TH    name = "checkAction"
-#TH    type = "CHECK"
-#TH  }
-#TH  actions {
-#TH    name = "block403Action"
-#TH    type = "RETURN_HTTP_RESPONSE"
-#TH    code = 403
-#TH    body {
-#TH      type = "STATIC_TEXT"
-#TH      text = "{\"error\":\"Access denied by security policy\"}"
-#TH    }
-#TH    headers {
-#TH      name  = "Content-Type"
-#TH      value = "application/json"
-#TH    }
-#TH  }
-#TH  actions {
-#TH    name = "rateLimit429Action"
-#TH    type = "RETURN_HTTP_RESPONSE"
-#TH    code = 429
-#TH    body {
-#TH      type = "STATIC_TEXT"
-#TH      text = "{\"error\":\"Too many requests. Please retry later.\"}"
-#TH    }
-#TH    headers {
-#TH      name  = "Content-Type"
-#TH      value = "application/json"
-#TH    }
-#TH    headers {
-#TH      name  = "Retry-After"
-#TH      value = "60"
-#TH    }
-#TH  }
 #TH  # 1. Request Access Control
 #TH  request_access_control {
-#TH    default_action_name = "allowAction"
+#TH    default_action_name = "default-allow"
 #TH    rules {
 #TH      name               = "deny-blocklisted-ips"
 #TH      type               = "ACCESS_CONTROL"
@@ -537,33 +598,9 @@ resource "oci_waf_web_app_firewall_policy" "delasoft" {
 #TH      condition          = "!i_contains(${jsonencode(var.allowed_countries)}, connection.source.geo.countryCode)"
 #TH    }
 #TH  }
-#TH  # 2. Request Rate Limiting (Auth endpoints + Global flood protection)
-#TH  request_rate_limiting {
-#TH    rules {
-#TH      name               = "auth-endpoint-brute-force-limit"
-#TH      type               = "REQUEST_RATE_LIMITING"
-#TH      action_name        = "rateLimit429Action"
-#TH      condition_language = "JMESPATH"
-#TH      condition          = "i_starts_with(http.request.url.path, '/login') || i_starts_with(http.request.url.path, '/auth') || i_starts_with(http.request.url.path, '/api/token')"
-#TH      configurations {
-#TH        period_in_seconds          = 60
-#TH        requests_limit             = 10
-#TH        action_duration_in_seconds = 600
-#TH      }
-#TH    }
-#TH    rules {
-#TH      name               = "global-flood-rate-limit"
-#TH      type               = "REQUEST_RATE_LIMITING"
-#TH      action_name        = "rateLimit429Action"
-#TH      condition_language = "JMESPATH"
-#TH      condition          = "i_starts_with(http.request.url.path, '/')"
-#TH      configurations {
-#TH        period_in_seconds          = 60
-#TH        requests_limit             = 300
-#TH        action_duration_in_seconds = 300
-#TH      }
-#TH    }
-#TH  }
+
+###   data "oci_waf_protection_capabilities" "delasoft_outbound" {
+
 #TH  # 3. Request Protection (OWASP CRS)
 #TH  request_protection {
 #TH    body_inspection_size_limit_in_bytes             = 16384
@@ -571,7 +608,7 @@ resource "oci_waf_web_app_firewall_policy" "delasoft" {
 #TH    rules {
 #TH      name                       = "owasp-request-protections"
 #TH      type                       = "PROTECTION"
-#TH      action_name                = "checkAction" # Change to "block403Action" after 48-72h of log tuning
+#TH      action_name                = "CheckResponseOnly" # Change to "block403Action" after 48-72h of log tuning
 #TH      is_body_inspection_enabled = true
 #TH      dynamic "protection_capabilities" {
 #TH        for_each = data.oci_waf_protection_capabilities.owasp_request.protection_capability_collection[0].items
@@ -587,7 +624,7 @@ resource "oci_waf_web_app_firewall_policy" "delasoft" {
 #TH    rules {
 #TH      name        = "owasp-response-protections"
 #TH      type        = "PROTECTION"
-#TH      action_name = "checkAction" # Change to "block403Action" after tuning
+#TH      action_name = "CheckResponseOnly" # Change to "block403Action" after tuning
 #TH
 #TH      dynamic "protection_capabilities" {
 #TH        for_each = data.oci_waf_protection_capabilities.owasp_response.protection_capability_collection[0].items
