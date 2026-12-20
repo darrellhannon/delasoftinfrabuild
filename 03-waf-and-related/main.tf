@@ -35,7 +35,7 @@ variable "allowed_countries" {
 data "oci_waf_protection_capabilities" "delasoft_outbound" {
   compartment_id    = local.compartments_by_name["cmp-network"].id
   type              = "RESPONSE_PROTECTION"
-  is_latest_version = true
+  is_latest_version = [true]
 }
 
 
@@ -437,14 +437,14 @@ resource "oci_load_balancer_listener" "https_listener" {
 #THdata "oci_waf_protection_capabilities" "owasp_request" {
 #TH  compartment_id    = local.compartments_by_name["cmp-dmzpublic"].id
 #TH  group_tag         = "OWASP"
-#TH  is_latest_version = true
+#TH  is_latest_version = [true]
 #TH  type              = "REQUEST_PROTECTION_CAPABILITY"
 #TH}
 #TH
 #THdata "oci_waf_protection_capabilities" "owasp_response" {
 #TH  compartment_id    = local.compartments_by_name["cmp-dmzpublic"].id
 #TH  group_tag         = "OWASP"
-#TH  is_latest_version = true
+#TH  is_latest_version = [true]
 #TH  type              = "RESPONSE_PROTECTION_CAPABILITY"
 #TH}
 #TH
